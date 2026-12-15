@@ -26,12 +26,45 @@ const SYSTEM_PROMPT = "أنت مساعد ذكي، دمه خفيف وودود ج�
 const MAX_HISTORY_MESSAGES = 10;
 const CACHE_DURATION_SECONDS = 21600;
 
+// أزرار القائمة الرئيسية الجديدة
+const MAIN_MENU_KEYBOARD = {
+  inline_keyboard: [
+    [
+      { text: "🚀 بدء التشغيل", callback_data: "/start" },
+      { text: "❓ طلب المساعدة", callback_data: "/help" }
+    ],
+    [
+      { text: "💡 طرح سؤال", callback_data: "/ask" },
+      { text: "🤖 بدء محادثة AI", callback_data: "/chat" }
+    ]
+  ]
+};
+
 // ==========================================
 // 2. نقطة استقبال رسائل تيليجرام (Webhook)
 // ==========================================
 function doPost(e) {
   try {
     const update = JSON.parse(e.postData.contents);
+
+    // 1) التعامل مع نقرات الأزرار التفاعلية
+    if (update.callback_query) {
+      const cb = update.callback_query;
+      answerCallbackQuery(cb.id);
+
+      const cbMsg = cb.message;
+      if (!cbMsg) return;
+
+      const cbChatId = cbMsg.chat.id;
+      const cbBusinessId = cbMsg.business_connection_id || null;
+      const cbIsGroup = cbMsg.chat.type === "group" || cbMsg.chat.type === "supergroup";
+      const cbReplyToId = cbIsGroup ? cbMsg.message_id : null;
+
+      handleCommand(cb.data, cbChatId, cbReplyToId, cbBusinessId);
+      return;
+    }
+
+    // 2) التعامل مع الرسائل النصية والوسائط
     const msg = update.message || update.business_message;
     if (!msg || msg.from?.is_bot) return;
 
@@ -63,17 +96,20 @@ function doPost(e) {
       userText = userText.replace(new RegExp(botTag, "gi"), "").trim();
     }
 
-    const cache = CacheService.getScriptCache();
-    const cacheKey = (businessConnectionId ? "biz_" : "chat_") + chatId;
-
-    if (userText === "/start" || userText === "/clear") {
-      cache.remove(cacheKey);
-      const welcomeMsg = userText === "/clear"
-        ? "تم مسح الذاكرة يا غالي! 🧹✨ يلا نبدأ سالفة جديدة، شتريد تسأل؟ 😊"
-        : "هلا والله! نورتنا يا طيب 🌟🤖\nأنا جاهز أسولف وياك بالعراقي أو السوري، وأعرف الطقس والأوقات من جوجل، وأحلل الصور والفيديوهات والصوتيات! 🎙️🎥\n• لرسم صورة: /img وصف الصورة 🎨\n• لتعديل صورة: أرسل صورة واكتب بالوصف /edit التعديل المطلوب 🪄\n• لمسح الذاكرة: /clear 🧹";
-      sendTelegramMessage(chatId, welcomeMsg, replyToId, businessConnectionId);
+    // التحقق من الأوامر الأساسية (/start, /help, /ask, /chat, /clear)
+    if (handleCommand(userText, chatId, replyToId, businessConnectionId)) {
       return;
     }
+
+    // إذا كتب المستخدم سؤاله مباشرة بعد /ask أو /chat
+    if (/^\/ask\s+/i.test(userText)) {
+      userText = userText.replace(/^\/ask\s+/i, "").trim();
+    } else if (/^\/chat\s+/i.test(userText)) {
+      userText = userText.replace(/^\/chat\s+/i, "").trim();
+    }
+
+    const cache = CacheService.getScriptCache();
+    const cacheKey = (businessConnectionId ? "biz_" : "chat_") + chatId;
 
     // أمر إنشاء الصور: /img
     if (userText.startsWith("/img")) {
@@ -221,7 +257,57 @@ function doPost(e) {
 }
 
 // ==========================================
-// 3. دوال الاتصال بواجهات الذكاء الاصطناعي
+// 3. دالة معالجة الأوامر والأزرار
+// ==========================================
+function handleCommand(text, chatId, replyToId, businessConnectionId) {
+  const cmd = (text || "").trim().toLowerCase();
+  const cache = CacheService.getScriptCache();
+  const cacheKey = (businessConnectionId ? "biz_" : "chat_") + chatId;
+
+  if (cmd === "/start") {
+    cache.remove(cacheKey);
+    const welcomeMsg =
+      "هلا والله! نورتنا يا طيب 🌟🤖\n" +
+      "أنا جاهز أسولف وياك بالعراقي أو السوري، وأعرف الطقس والأوقات من جوجل، وأحلل الصور والفيديوهات والصوتيات! 🎙️🎥\n\n" +
+      "اختر من الأزرار جوه أو اكتب رسالتك مباشرة 👇✨";
+    sendTelegramMessage(chatId, welcomeMsg, replyToId, businessConnectionId, MAIN_MENU_KEYBOARD);
+    return true;
+  }
+
+  if (cmd === "/clear") {
+    cache.remove(cacheKey);
+    sendTelegramMessage(chatId, "تم مسح الذاكرة يا غالي! 🧹✨ يلا نبدأ سالفة جديدة، شتريد تسأل؟ 😊", replyToId, businessConnectionId);
+    return true;
+  }
+
+  if (cmd === "/help") {
+    const helpMsg =
+      "أهلاً بيك بقائمة المساعدة 💡✨ هاي الأشياء اللي أقدر أسويلك ياها:\n\n" +
+      "• 🤖 **محادثة AI:** اكتب أي سؤال أو موضوع أو نكتة وراح أجاوبك فوراً.\n" +
+      "• 🌤️ **الطقس والأوقات والمواقع:** اسألني عن الجو أو الساعة أو أي مكان بالعالم.\n" +
+      "• 🎨 **رسم صورة:** اكتب `/img` وبعدها الوصف (مثال: `/img قلعة أربيل وقت الغروب`).\n" +
+      "• 🪄 **تعديل صورة:** أرسل صورة واكتب بالوصف `/edit` وبعدها التعديل المطلوب.\n" +
+      "• 🎙️🎥 **الصوت والفيديو والصور:** دز بصمة صوتية أو صورة أو فيديو قصير وراح أفهمه وأجاوبك.\n" +
+      "• 🧹 **مسح الذاكرة:** اكتب `/clear` حتى نبدأ محادثة جديدة.";
+    sendTelegramMessage(chatId, helpMsg, replyToId, businessConnectionId, MAIN_MENU_KEYBOARD);
+    return true;
+  }
+
+  if (cmd === "/ask") {
+    sendTelegramMessage(chatId, "تفضل يا غالي، اكتب سؤالك هسة وراح أجاوبك بالتفصيل! 💡😊", replyToId, businessConnectionId);
+    return true;
+  }
+
+  if (cmd === "/chat") {
+    sendTelegramMessage(chatId, "تم بدء محادثة AI! 🤖💬 أنا جاهز، اكتب أي موضوع أو سالفة ببالك هسة وراح نسولف فيه 😄✨", replyToId, businessConnectionId);
+    return true;
+  }
+
+  return false;
+}
+
+// ==========================================
+// 4. دوال الاتصال بواجهات الذكاء الاصطناعي
 // ==========================================
 function isValidKey(key) {
   return key && key.trim() !== "" && !key.includes("ضع_مفتاح");
@@ -240,7 +326,7 @@ function askGemini(contents) {
     payload: JSON.stringify({
       system_instruction: { parts: [{ text: fullSystemPrompt }] },
       contents: contents,
-      tools: [{ google_search: {} }] // تفعيل البحث الحي في Google للطقس والمواقع والأحداث
+      tools: [{ google_search: {} }]
     }),
     muteHttpExceptions: true
   });
@@ -286,7 +372,7 @@ function generateImageWithPollinations(prompt, referenceImageUrl) {
 }
 
 // ==========================================
-// 4. دوال تيليجرام (جلب وإرسال الملفات والنصوص)
+// 5. دوال تيليجرام (جلب وإرسال الملفات والأزرار)
 // ==========================================
 function getTelegramFileUrl(fileId) {
   const fileInfoUrl = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/getFile?file_id=${fileId}`;
@@ -313,12 +399,13 @@ function getTelegramFileBase64(fileId, fallbackMimeType) {
   };
 }
 
-function sendTelegramMessage(chatId, text, replyToMessageId, businessConnectionId) {
+function sendTelegramMessage(chatId, text, replyToMessageId, businessConnectionId, replyMarkup) {
   const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage`;
   const payload = { chat_id: chatId, text: text };
 
   if (replyToMessageId) payload.reply_to_message_id = replyToMessageId;
   if (businessConnectionId) payload.business_connection_id = businessConnectionId;
+  if (replyMarkup) payload.reply_markup = replyMarkup;
 
   UrlFetchApp.fetch(url, {
     method: "post",
@@ -342,6 +429,16 @@ function sendTelegramPhoto(chatId, photoBlob, caption, replyToMessageId, busines
   UrlFetchApp.fetch(url, {
     method: "post",
     payload: payload,
+    muteHttpExceptions: true
+  });
+}
+
+function answerCallbackQuery(callbackQueryId) {
+  const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/answerCallbackQuery`;
+  UrlFetchApp.fetch(url, {
+    method: "post",
+    contentType: "application/json",
+    payload: JSON.stringify({ callback_query_id: callbackQueryId }),
     muteHttpExceptions: true
   });
 }
