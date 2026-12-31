@@ -4,7 +4,7 @@
 const TELEGRAM_TOKEN = "8009271455:AAGBnkfnO0UujfVQn1gCAfh5dqf08ZN8NJw";
 const BOT_USERNAME = "ROBOTA_BOX";
 
-// المزود الأساسي (Gemini - نصوص + صور + صوت + فيديو + بحث Google)
+// المزود الأساسي (Gemini - نصوص + تحليل صور + صوت + فيديو + بحث Google)
 const GEMINI_API_KEY = "AIzaSyDtx1y2lJRBugjkPRjYLZi0zRk5rC7mvh4";
 const GEMINI_MODEL = "gemini-3.8-flash";
 
@@ -19,14 +19,14 @@ const OPENROUTER_MODEL = "openrouter/free";
 // مزود إنشاء وتعديل الصور (Pollinations.ai)
 const POLLINATIONS_API_KEY = "sk_yn0m0DDWammzxR8yXU58E9UQg5OmUlR4";
 
-const TIMEZONE = "Asia/Baghdad"; // التوقيت الافتراضي (+03:00) للعراق وسوريا
+const TIMEZONE = "Asia/Damascus"; // التوقيت (+03:00) لسوريا
 
-const SYSTEM_PROMPT = "أنت مساعد ذكي، دمه خفيف وودود جداً على تيليجرام. تتحدث باللهجة العراقية أو اللهجة السورية بطلاقة وعفوية حسب لهجة الشخص الذي يكلمك (وإذا لم تتضح لهجته، تكلم بعفوية بين العراقية والسورية). استخدم الإيموجيات المناسبة والمعبرة في كل رد بدون استثناء! ناقش المواضيع بعمق وبساطة، حلل الصور والفيديوهات والرسائل الصوتية بدقة، واستخدم أداة البحث في جوجل عند السؤال عن الطقس أو الوقت أو التاريخ أو المواقع والأخبار.";
+const SYSTEM_PROMPT = "أنت مساعد ذكي، لطيف وودود جداً على تيليجرام. تتحدث باللهجة السورية أو اللغة العربية الفصحى فقط (حسب أسلوب الشخص الذي يتحدث معك)، وتجنب أي لهجة أخرى تماماً. استخدم الإيموجيات المناسبة والمعبرة في كل رد بدون استثناء! ناقش المواضيع بوضوح وبساطة، حلل الصور والفيديوهات والرسائل الصوتية بدقة، واستخدم أداة البحث في جوجل عند السؤال عن الطقس أو الوقت أو التاريخ أو المواقع والأخبار.";
 
 const MAX_HISTORY_MESSAGES = 10;
 const CACHE_DURATION_SECONDS = 21600;
 
-// أزرار القائمة الرئيسية الجديدة
+// أزرار القائمة الرئيسية
 const MAIN_MENU_KEYBOARD = {
   inline_keyboard: [
     [
@@ -39,6 +39,45 @@ const MAIN_MENU_KEYBOARD = {
     ]
   ]
 };
+
+// ردود سريعة للتحيات والعبارات الشائعة
+const QUICK_REPLIES = [
+  {
+    triggers: ["كيفك", "شلونك", "كيف حالك", "شو اخبارك", "شو أخبارك", "كيف الحال", "طمني عنك"],
+    reply: "أهلاً فيك! الحمد لله بألف خير 😊🌸 إنت كيفك وشو أخبارك اليوم؟ كيف بقدر ساعدك؟"
+  },
+  {
+    triggers: ["مرحبا", "مرحباً", "اهلين", "أهلين", "اهلا", "أهلاً", "هلا", "سلام", "السلام عليكم", "صباح الخير", "مساء الخير"],
+    reply: "أهلاً وسهلاً فيك، نورتنا! 🌟😊 تفضل، شو بتحب نسأل أو نشتغل عليه اليوم؟"
+  },
+  {
+    triggers: ["شكرا", "شكراً", "يسلمو", "يسلموا", "يعطيك العافية", "مشكور", "مشكورة"],
+    reply: "ولو، تكرم عينك! 🌷✨ أنا دايماً بالخدمة، إذا احتجت أي شي تاني بس قلي."
+  }
+];
+
+// كلمات تدل على أن المستخدم يريد تعديل الصورة المرفقة
+const IMAGE_EDIT_KEYWORDS = [
+  "/edit",
+  "عدل",
+  "عدّل",
+  "تعديل",
+  "غيّر",
+  "غير ",
+  "غيرلي",
+  "حوّل",
+  "حول ",
+  "ضيف",
+  "أضف",
+  "شيل",
+  "احذف",
+  "إزالة",
+  "خلفية",
+  "اجعل",
+  "خليها",
+  "خليه",
+  "edit"
+];
 
 // ==========================================
 // 2. نقطة استقبال رسائل تيليجرام (Webhook)
@@ -108,63 +147,86 @@ function doPost(e) {
       userText = userText.replace(/^\/chat\s+/i, "").trim();
     }
 
+    // 3) الردود السريعة على التحيات (عند إرسال نص فقط بدون صورة/صوت/فيديو)
+    if (!hasPhoto && !hasAudio && !hasVideo && userText) {
+      const quickReply = getQuickReply(userText);
+      if (quickReply) {
+        sendTelegramMessage(chatId, quickReply, replyToId, businessConnectionId);
+        return;
+      }
+    }
+
     const cache = CacheService.getScriptCache();
     const cacheKey = (businessConnectionId ? "biz_" : "chat_") + chatId;
 
-    // أمر إنشاء الصور: /img
+    // 4) أمر إنشاء الصور: /img
     if (userText.startsWith("/img")) {
       const imgPrompt = userText.replace(/^\/img\s*/i, "").trim();
       if (!imgPrompt) {
-        sendTelegramMessage(chatId, "اكتب وصف الصورة بعد الأمر يا ورد 🎨✨\nمثال: /img قلعة أربيل وقت الغروب", replyToId, businessConnectionId);
+        sendTelegramMessage(chatId, "اكتب وصف الصورة بعد الأمر من فضلك 🎨✨\nمثال: /img دمشق القديمة وقت الغروب", replyToId, businessConnectionId);
         return;
       }
       if (!isValidKey(POLLINATIONS_API_KEY)) {
-        sendTelegramMessage(chatId, "ميزة الصور مو مفعلة هسة؛ ضيف مفتاح POLLINATIONS_API_KEY بالكود 🔑", replyToId, businessConnectionId);
+        sendTelegramMessage(chatId, "ميزة إنشاء الصور غير مفعلة حالياً؛ تأكد من إضافة مفتاح Pollinations الحقيقي في الكود 🔑", replyToId, businessConnectionId);
         return;
       }
 
-      const imageBlob = generateImageWithPollinations(imgPrompt, null);
-      if (imageBlob) {
-        sendTelegramPhoto(chatId, imageBlob, "تفضل الصورة جاهزة! 🎨✨", replyToId, businessConnectionId);
+      // رسالة تأكيد أولى
+      sendTelegramMessage(chatId, "حاضر تمام! عم ارسم لك الصورة هلأ، ثواني وبتكون جاهزة 🎨⏳", replyToId, businessConnectionId);
+
+      // رسالة ثانية بالنتيجة أو الخطأ
+      const result = generateImageWithPollinations(imgPrompt, null);
+      if (result.blob) {
+        sendTelegramPhoto(chatId, result.blob, "تفضل، الصورة صارت جاهزة! 🎨✨", replyToId, businessConnectionId);
       } else {
-        sendTelegramMessage(chatId, "آسف يا غالي، ما قدرت أرسم الصورة هسة أو خلص الرصيد المجاني 😅", replyToId, businessConnectionId);
+        sendTelegramMessage(chatId, `عذراً، صار في خطأ أثناء إنشاء الصورة 😔\nالسبب: ${result.error}`, replyToId, businessConnectionId);
       }
       return;
     }
 
-    // أمر تعديل الصور: /edit (يرسل مع صورة)
-    if (hasPhoto && userText.startsWith("/edit")) {
+    // 5) مسار تعديل الصور (سواء بكتابة /edit أو بطلب طبيعي مثل "بدي إياك تعدل لي هي الصورة...")
+    if (hasPhoto && isImageEditRequest(userText)) {
       const editPrompt = userText.replace(/^\/edit\s*/i, "").trim();
       if (!editPrompt) {
-        sendTelegramMessage(chatId, "اكتب التعديل اللي تريده بعد /edit ويا الصورة 🪄✨", replyToId, businessConnectionId);
+        sendTelegramMessage(chatId, "تفضل، اكتب لي شو التعديل اللي بدك إياه على الصورة 🪄✨", replyToId, businessConnectionId);
         return;
       }
       if (!isValidKey(POLLINATIONS_API_KEY)) {
-        sendTelegramMessage(chatId, "ميزة تعديل الصور تحتاج مفتاح POLLINATIONS_API_KEY بالكود 🔑", replyToId, businessConnectionId);
+        sendTelegramMessage(chatId, "حاضر تمام، لكن ميزة تعديل الصور تحتاج وضع مفتاح Pollinations الحقيقي في الكود 🔑", replyToId, businessConnectionId);
         return;
       }
+
+      // رسالة أولى فورية للتأكيد قبل بدء التعديل
+      sendTelegramMessage(chatId, "حاضر تمام! عم عدّلك الصورة حسب طلبك، لحظات وببعتلك النتيجة 🪄⏳", replyToId, businessConnectionId);
 
       const highestResPhoto = msg.photo[msg.photo.length - 1];
       const sourceUrl = getTelegramFileUrl(highestResPhoto.file_id);
-      const editedBlob = sourceUrl ? generateImageWithPollinations(editPrompt, sourceUrl) : null;
+      if (!sourceUrl) {
+        sendTelegramMessage(chatId, "عذراً، ما قدرت حمل الصورة من تيليجرام. جرّب تبعتها مرة تانية 🙏😔", replyToId, businessConnectionId);
+        return;
+      }
 
-      if (editedBlob) {
-        sendTelegramPhoto(chatId, editedBlob, "عدّلتلك الصورة مثل ما طلبت! 🪄🔥", replyToId, businessConnectionId);
+      // رسالة ثانية بالصورة المعدّلة أو سبب الخطأ
+      const result = generateImageWithPollinations(editPrompt, sourceUrl);
+      if (result.blob) {
+        sendTelegramPhoto(chatId, result.blob, "تفضل، عدّلتلك الصورة متل ما طلبت تمام! 🪄✨", replyToId, businessConnectionId);
       } else {
-        sendTelegramMessage(chatId, "عذراً، صار خطأ بتعديل الصورة هسة أو خلص الرصيد المجاني 🙏", replyToId, businessConnectionId);
+        sendTelegramMessage(chatId, `عذراً، صار في خطأ أثناء تعديل الصورة 😔\nالسبب: ${result.error}`, replyToId, businessConnectionId);
       }
       return;
     }
 
+    // التحقق من حجم الصوت أو الفيديو
     if (hasAudio && audioObj.file_size && audioObj.file_size > 15 * 1024 * 1024) {
-      sendTelegramMessage(chatId, "الملف الصوتي كلش جبير! دز مقطع أصغر من 15 ميجابايت 🎙️😅", replyToId, businessConnectionId);
+      sendTelegramMessage(chatId, "الملف الصوتي كبير كتير! ابعت مقطع أصغر من 15 ميجابايت 🎙️😅", replyToId, businessConnectionId);
       return;
     }
     if (hasVideo && videoObj.file_size && videoObj.file_size > 10 * 1024 * 1024) {
-      sendTelegramMessage(chatId, "الفيديو حجمه جبير على الخادم! دز مقطع أصغر من 10 ميجابايت 🎥🙏", replyToId, businessConnectionId);
+      sendTelegramMessage(chatId, "حجم الفيديو كبير على الخادم! ابعت مقطع أصغر من 10 ميجابايت 🎥🙏", replyToId, businessConnectionId);
       return;
     }
 
+    // 6) مسار التحليل والدردشة بالذكاء الاصطناعي (منفصل تماماً عن تعديل الصور)
     let history = [];
     const cachedData = cache.get(cacheKey);
     if (cachedData) {
@@ -214,8 +276,8 @@ function doPost(e) {
     const geminiContents = history.concat([{ role: "user", parts: currentParts }]);
     let reply = askGemini(geminiContents);
 
-    // الخوادم الاحتياطية للنصوص فقط
-    if (!reply && !hasAudio && !hasVideo && isValidKey(GROQ_API_KEY)) {
+    // الخوادم الاحتياطية للنصوص فقط (حتى لا تتداخل مع الصور/الصوت/الفيديو)
+    if (!reply && !hasPhoto && !hasAudio && !hasVideo && isValidKey(GROQ_API_KEY)) {
       reply = askOpenAICompatible(
         "https://api.groq.com/openai/v1/chat/completions",
         GROQ_API_KEY,
@@ -225,7 +287,7 @@ function doPost(e) {
       );
     }
 
-    if (!reply && !hasAudio && !hasVideo && isValidKey(OPENROUTER_API_KEY)) {
+    if (!reply && !hasPhoto && !hasAudio && !hasVideo && isValidKey(OPENROUTER_API_KEY)) {
       reply = askOpenAICompatible(
         "https://openrouter.ai/api/v1/chat/completions",
         OPENROUTER_API_KEY,
@@ -249,7 +311,10 @@ function doPost(e) {
       cache.put(cacheKey, JSON.stringify(updatedHistory), CACHE_DURATION_SECONDS);
       sendTelegramMessage(chatId, reply, replyToId, businessConnectionId);
     } else {
-      sendTelegramMessage(chatId, "عذراً يا طيب، الخوادم مشغولة هسة شوية.. جرب بعد لحظات 🙏😅", replyToId, businessConnectionId);
+      const errorMsg = (hasPhoto || hasAudio || hasVideo)
+        ? "عذراً، تعذر تحليل الملف حالياً من خادم Gemini. جرّب مرة تانية بعد لحظات 🙏😅"
+        : "عذراً، جميع خوادم الذكاء الاصطناعي مشغولة حالياً. جرّب بعد لحظات 🙏😅";
+      sendTelegramMessage(chatId, errorMsg, replyToId, businessConnectionId);
     }
   } catch (err) {
     // تجاهل الأخطاء المؤقتة
@@ -257,8 +322,29 @@ function doPost(e) {
 }
 
 // ==========================================
-// 3. دالة معالجة الأوامر والأزرار
+// 3. دوال الأوامر والردود السريعة وكشف طلب التعديل
 // ==========================================
+function getQuickReply(text) {
+  const normalized = text.toLowerCase().replace(/[؟?!.,،]/g, "").trim();
+  // يعمل فقط للرسائل القصيرة حتى لا يرد بتحية على سؤال طويل
+  if (normalized.split(/\s+/).length > 5) return null;
+
+  for (const item of QUICK_REPLIES) {
+    for (const trigger of item.triggers) {
+      if (normalized === trigger || normalized.startsWith(trigger + " ") || normalized.endsWith(" " + trigger)) {
+        return item.reply;
+      }
+    }
+  }
+  return null;
+}
+
+function isImageEditRequest(text) {
+  const lower = (text || "").toLowerCase();
+  if (!lower) return false;
+  return IMAGE_EDIT_KEYWORDS.some(keyword => lower.includes(keyword));
+}
+
 function handleCommand(text, chatId, replyToId, businessConnectionId) {
   const cmd = (text || "").trim().toLowerCase();
   const cache = CacheService.getScriptCache();
@@ -267,39 +353,62 @@ function handleCommand(text, chatId, replyToId, businessConnectionId) {
   if (cmd === "/start") {
     cache.remove(cacheKey);
     const welcomeMsg =
-      "هلا والله! نورتنا يا طيب 🌟🤖\n" +
-      "أنا جاهز أسولف وياك بالعراقي أو السوري، وأعرف الطقس والأوقات من جوجل، وأحلل الصور والفيديوهات والصوتيات! 🎙️🎥\n\n" +
-      "اختر من الأزرار جوه أو اكتب رسالتك مباشرة 👇✨";
+      "أهلا ببوت 3box
+@ROBOTA_BOX
+أهلا بك في البوت الذكي AI
+🟢ميزات البوت:
+⭕️يقوم بالبحث عن أي موضوع تريده
+⭕️يقوم بالتحدث معك بشكل ذكي و واقعي
+⭕️يقوم بحل معادلات و صيغ و رموز صعبة في الرياضيات والفيزياء و الكيمياء
+⭕️يقوم بتعديل و صياغة صور و فيديوهاتك بعدد محدود ( حسب المستوى )
+⭕️يقوم بحفظ مواضيع و حساباتك وكلمات السر و الأرقام 
+⭕️يقوم بكتابة مواضيع و قصص و أفكار حسب الطلب
+⭕️يقوم بأرسال رسائل مجهولة لأي شخص تريده بدون ان يعرف راسلها 
+🟢مستويات البوت:
+في البداية يتم أعطائك الميزات كلها تقريباً للتجربة ... 
+👾وبعد تسجيل الدخول تبدأ لعبة المستويات 🔰
+⭕️المستوى الأول ( تلخيص مواضيع دراسية، البحث عن أي معلومة تريدها ، أعطائك فيديوهات و صور تبحث عنها ، مناقشة في حديث ، حل المعادلات الرياضية )
+⭕️باقي الميزات تفتح في المستويات الأعلى 🔐🔢
+✳️ملاحظة: كلما اصبحت المحادثات أكثر ترتفع نقاط مستواك أعلى و من ثم تفتح الميزات المقفولة و تزيد عدد طلباتك المسموحة🔐
+ ، لرفع المستوى أسرع و لتجربة أفضل يمكنك أرسال النجوم والهداية للبوت ⭐️
+🟢قوانين البوت :
+
+1-Regulations.ai
+2-Artificial Intelligence Act
+
+
+🔴للملاحظات او البلاغات ارسل للبوت كلمة [إبلاغ]
+ليتم تحويل بلاغك للمسؤلين";
     sendTelegramMessage(chatId, welcomeMsg, replyToId, businessConnectionId, MAIN_MENU_KEYBOARD);
     return true;
   }
 
   if (cmd === "/clear") {
     cache.remove(cacheKey);
-    sendTelegramMessage(chatId, "تم مسح الذاكرة يا غالي! 🧹✨ يلا نبدأ سالفة جديدة، شتريد تسأل؟ 😊", replyToId, businessConnectionId);
+    sendTelegramMessage(chatId, "تم مسح الذاكرة بنجاح! 🧹✨ يلا نبدأ موضوع جديد، شو بتحب تسأل؟ 😊", replyToId, businessConnectionId);
     return true;
   }
 
   if (cmd === "/help") {
     const helpMsg =
-      "أهلاً بيك بقائمة المساعدة 💡✨ هاي الأشياء اللي أقدر أسويلك ياها:\n\n" +
-      "• 🤖 **محادثة AI:** اكتب أي سؤال أو موضوع أو نكتة وراح أجاوبك فوراً.\n" +
-      "• 🌤️ **الطقس والأوقات والمواقع:** اسألني عن الجو أو الساعة أو أي مكان بالعالم.\n" +
-      "• 🎨 **رسم صورة:** اكتب `/img` وبعدها الوصف (مثال: `/img قلعة أربيل وقت الغروب`).\n" +
-      "• 🪄 **تعديل صورة:** أرسل صورة واكتب بالوصف `/edit` وبعدها التعديل المطلوب.\n" +
-      "• 🎙️🎥 **الصوت والفيديو والصور:** دز بصمة صوتية أو صورة أو فيديو قصير وراح أفهمه وأجاوبك.\n" +
-      "• 🧹 **مسح الذاكرة:** اكتب `/clear` حتى نبدأ محادثة جديدة.";
+      "أهلاً فيك بقائمة المساعدة 💡✨ هي الأشياء اللي بقدر أعملك ياها:\n\n" +
+      "• 🤖 محادثة AI: اكتب أي سؤال أو موضوع ورح جاوبك فوراً.\n" +
+      "• 🌤️ الطقس والأوقات والمواقع: اسألني عن الجو أو الساعة أو أي مكان بالعالم.\n" +
+      "• 🎨 إنشاء صورة: اكتب /img وبعدها الوصف (مثال: /img دمشق القديمة وقت الغروب).\n" +
+      "• 🪄 تعديل صورة: ابعت صورة واكتب معها التعديل (مع /edit أو بدونها، مثلاً: عدّل الخلفية للشاطئ).\n" +
+      "• 🎙️🎥 الصوت والفيديو والصور: ابعت بصمة صوتية أو صورة أو فيديو قصير ورح أفهمه وجاوبك.\n" +
+      "• 🧹 مسح الذاكرة: اكتب /clear لنبدأ محادثة جديدة.";
     sendTelegramMessage(chatId, helpMsg, replyToId, businessConnectionId, MAIN_MENU_KEYBOARD);
     return true;
   }
 
   if (cmd === "/ask") {
-    sendTelegramMessage(chatId, "تفضل يا غالي، اكتب سؤالك هسة وراح أجاوبك بالتفصيل! 💡😊", replyToId, businessConnectionId);
+    sendTelegramMessage(chatId, "تفضل، اكتب سؤالك هلأ ورح جاوبك بالتفصيل! 💡😊", replyToId, businessConnectionId);
     return true;
   }
 
   if (cmd === "/chat") {
-    sendTelegramMessage(chatId, "تم بدء محادثة AI! 🤖💬 أنا جاهز، اكتب أي موضوع أو سالفة ببالك هسة وراح نسولف فيه 😄✨", replyToId, businessConnectionId);
+    sendTelegramMessage(chatId, "تم بدء محادثة AI! 🤖💬 أنا جاهز، اكتب أي موضوع ببالك هلأ وخلينا نحكي فيه 😄✨", replyToId, businessConnectionId);
     return true;
   }
 
@@ -310,7 +419,14 @@ function handleCommand(text, chatId, replyToId, businessConnectionId) {
 // 4. دوال الاتصال بواجهات الذكاء الاصطناعي
 // ==========================================
 function isValidKey(key) {
-  return key && key.trim() !== "" && !key.includes("ضع_مفتاح");
+  if (!key) return false;
+  const trimmed = key.trim();
+  return (
+    trimmed !== "" &&
+    trimmed !== "التوكن" &&
+    trimmed !== "تم الإضافة" &&
+    !trimmed.includes("ضع_مفتاح")
+  );
 }
 
 function askGemini(contents) {
@@ -367,8 +483,22 @@ function generateImageWithPollinations(prompt, referenceImageUrl) {
   }
 
   const response = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
-  if (response.getResponseCode() !== 200) return null;
-  return response.getBlob().setName("image.jpg");
+  const code = response.getResponseCode();
+
+  if (code !== 200) {
+    let reason = `رمز الخطأ ${code}`;
+    if (code === 401 || code === 403) reason = "المفتاح غير صالح أو غير مصرح له";
+    else if (code === 402 || code === 429) reason = "انتهى الرصيد المجاني أو هناك ضغط على الخادم";
+    return { blob: null, error: reason };
+  }
+
+  const blob = response.getBlob();
+  const contentType = blob.getContentType() || "";
+  if (!contentType.startsWith("image/")) {
+    return { blob: null, error: "الخادم لم يرجع صورة صالحة" };
+  }
+
+  return { blob: blob.setName("image.jpg"), error: null };
 }
 
 // ==========================================
