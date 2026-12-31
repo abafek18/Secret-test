@@ -1,7 +1,7 @@
 // ==========================================
 // 1. إعدادات البوت ومفاتيح الذكاء الاصطناعي
 // ==========================================
-const TELEGRAM_TOKEN = "8009271455:AAGBnkfnO0UujfVQn1gCAfh5dqf08ZN8NJw";
+const TELEGRAM_TOKEN = "8009271455:AAHvecOBgC4wvwdNrbSa8sU-TdCYBAIFgxM";
 const BOT_USERNAME = "ROBOTA_BOX";
 
 // المزود الأساسي (Gemini - نصوص + تحليل صور + صوت + فيديو + بحث Google)
